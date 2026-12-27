@@ -67,7 +67,7 @@ During setup, you'll need to provide:
 | **WebSocket URL** | The default, `ws://a06ed963-emporia-vue-ws:8080/ws`, is right if the add-on runs on the same Home Assistant. For another host, give the add-on's port 8080 a host port in its network settings and use `ws://<host>:<port>/ws` |
 | **Username** | Your Emporia account username |
 | **Password** | Your Emporia account password |
-| **API token** | Only if `api_token` is set in the add-on, which needs a version newer than 1.1.0 |
+| **API token** | Only if `api_token` is set in the add-on, which needs version 1.2.0 or later |
 
 If Emporia rejects the password, or the add-on rejects the API token, Home Assistant asks for the new ones.
 
@@ -112,9 +112,9 @@ action:
 
 ## How energy is counted
 
-The usage sensors add up the energy that Emporia reports since midnight, so they don't depend on the app's poll interval, and catch up after an outage or a restart. The usage of a device with mains is that of its mains, not the sum of its circuits.
+The usage sensors add up the energy that Emporia reports since midnight, so they don't depend on the app's poll interval, and catch up after an outage or a restart. Emporia refreshes that figure every few minutes, so the sensors rise in steps. The usage of a device with mains is that of its mains, not the sum of its circuits.
 
-This needs an app newer than 1.1.0. With older ones, energy is estimated from the usage of the last minute.
+This needs version 1.2.0 or later of the app. With older ones, energy is estimated from the usage of the last minute.
 
 ## Notes / TODO
 
