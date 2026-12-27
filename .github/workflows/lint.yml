@@ -15,12 +15,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Install ruff
         run: pip install ruff
       - name: Run ruff check
-        run: ruff check custom_components/emporia_vue/
+        run: ruff check custom_components/emporia_vue/ tests/
       - name: Run ruff format check
-        run: ruff format --check custom_components/emporia_vue/
+        run: ruff format --check custom_components/emporia_vue/ tests/
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install Home Assistant's test plugin
+        run: pip install pytest-homeassistant-custom-component
+      - name: Run tests
+        run: python -m pytest

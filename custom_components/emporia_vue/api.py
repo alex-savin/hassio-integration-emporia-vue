@@ -3,12 +3,28 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from http import HTTPStatus
 from typing import Any, Callable
 from uuid import uuid4
 
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
+
+# The app logs in to Emporia's cloud before it replies to authenticate.
+CONNECT_TIMEOUT = 60
+REQUEST_TIMEOUT = 15
+RECONNECT_DELAY = 5
+MAX_RECONNECT_DELAY = 60
+# Rejected credentials are retried slowly, as failed logins can lock the account.
+AUTH_RETRY_DELAY = 300
+
+_CLOSED_TYPES = (
+    aiohttp.WSMsgType.CLOSE,
+    aiohttp.WSMsgType.CLOSING,
+    aiohttp.WSMsgType.CLOSED,
+    aiohttp.WSMsgType.ERROR,
+)
 
 
 class EmporiaError(Exception):
@@ -19,8 +35,17 @@ class EmporiaAuthError(EmporiaError):
     """Authentication failed."""
 
 
+class EmporiaTokenError(EmporiaAuthError):
+    """The app did not accept the API token."""
+
+
 class EmporiaClient:
-    """Lightweight WebSocket client for the add-on bridge with push support."""
+    """WebSocket client for the app, with push support.
+
+    After start_listener, the listener task is the only reader of the websocket.
+    Requests wait for the listener to hand them their response, because aiohttp
+    doesn't allow two tasks to receive from the same websocket.
+    """
 
     def __init__(
         self,
@@ -28,24 +53,29 @@ class EmporiaClient:
         ws_url: str,
         username: str,
         password: str,
+        api_token: str | None = None,
     ) -> None:
         self._session = session
         self._ws_url = ws_url
         self._username = username
         self._password = password
+        # The app only wants a token if its option api_token is set.
+        self._headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
         self._ws: aiohttp.ClientWebSocketResponse | None = None
-        self._hello: dict[str, Any] | None = None
-        self._lock = asyncio.Lock()
-        self._authenticated = False
-        self._listener_task: asyncio.Task | None = None
+        self._hello: dict[str, Any] = {}
+        self._listener_task: asyncio.Task[None] | None = None
         self._snapshot_callbacks: list[Callable[[dict[str, Any]], None]] = []
-        self._pending_requests: dict[str, asyncio.Future] = {}
-        self._listen_lock = asyncio.Lock()
-        self._stop_event = asyncio.Event()
+        self._auth_failed_callback: Callable[[], None] | None = None
+        self._pending_requests: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     @property
     def url(self) -> str:
         return self._ws_url
+
+    @property
+    def capabilities(self) -> list[str]:
+        """Return the capabilities that the app reported when it connected."""
+        return self._hello.get("capabilities") or []
 
     def register_snapshot_callback(
         self, callback: Callable[[dict[str, Any]], None]
@@ -53,248 +83,184 @@ class EmporiaClient:
         """Register a callback for push snapshots. Returns unsubscribe function."""
         self._snapshot_callbacks.append(callback)
 
-        def unsubscribe():
+        def unsubscribe() -> None:
             if callback in self._snapshot_callbacks:
                 self._snapshot_callbacks.remove(callback)
 
         return unsubscribe
 
-    async def _ensure_ws(self) -> aiohttp.ClientWebSocketResponse:
+    def set_auth_failed_callback(self, callback: Callable[[], None]) -> None:
+        """Set the callback for credentials that are rejected on a reconnect."""
+        self._auth_failed_callback = callback
+
+    async def async_connect(self) -> None:
+        """Connect to the app and authenticate.
+
+        Raises EmporiaTokenError if the app rejects the API token, EmporiaAuthError
+        if Emporia rejects the credentials, and EmporiaError if the app can't be
+        reached or can't log in.
+        """
         if self._ws and not self._ws.closed:
-            return self._ws
-
-        _LOGGER.debug("Connecting to Emporia WS %s", self.url)
-        self._ws = await self._session.ws_connect(self.url, heartbeat=30)
-
-        # Read greeting
-        hello_msg = await self._ws.receive_json()
-        self._hello = hello_msg
-        self._authenticated = False
-        _LOGGER.debug(
-            "Received hello: type=%s version=%s capabilities=%s",
-            hello_msg.get("type"),
-            hello_msg.get("version"),
-            hello_msg.get("capabilities"),
-        )
-        return self._ws
-
-    async def _send_request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        ws = await self._ensure_ws()
-
-        # Avoid deadlock: perform authentication before taking the send/receive lock.
-        if payload.get("type") != "authenticate" and not self._authenticated:
-            await self.async_authenticate()
-
-        async with self._lock:
-            # In case authentication flipped while waiting for the lock.
-            if payload.get("type") != "authenticate" and not self._authenticated:
-                await self.async_authenticate()
-
-            request_id = str(uuid4())
-            message = {**payload, "request_id": request_id}
-            _LOGGER.debug("-> %s", message)
-            await ws.send_json(message)
-
-            while True:
-                try:
-                    msg = await asyncio.wait_for(ws.receive(), timeout=15)
-                except asyncio.TimeoutError:
-                    _LOGGER.debug(
-                        "<- websocket receive timed out; closing and resetting auth"
-                    )
-                    await ws.close()
-                    self._ws = None
-                    self._authenticated = False
-                    raise EmporiaError("websocket receive timeout")
-
-                if msg.type == aiohttp.WSMsgType.CLOSED:
-                    _LOGGER.debug("<- websocket closed: code=%s", ws.close_code)
-                    self._ws = None
-                    self._authenticated = False
-                    raise EmporiaError("websocket closed")
-                if msg.type == aiohttp.WSMsgType.ERROR:
-                    _LOGGER.debug("<- websocket error: %s", ws.exception())
-                    self._ws = None
-                    self._authenticated = False
-                    raise EmporiaError(f"websocket error: {ws.exception()}")
-                if msg.type != aiohttp.WSMsgType.TEXT:
-                    continue
-
-                try:
-                    data: dict[str, Any] = json.loads(msg.data)
-                except json.JSONDecodeError:
-                    _LOGGER.debug("<- (non-json) %s", msg.data)
-                    continue
-
-                _LOGGER.debug("<- %s", data)
-                if data.get("request_id") == request_id or (
-                    payload.get("type") == "authenticate"
-                    and data.get("type") in {"auth_ok", "error"}
-                ):
-                    if data.get("type") == "error":
-                        if data.get("code") == "unauthorized":
-                            self._authenticated = False
-                            raise EmporiaAuthError(data.get("message", "unauthorized"))
-                        raise EmporiaError(data.get("message", "unknown error"))
-                    return data
-
-    async def start_listener(self) -> None:
-        """Start persistent WebSocket listener for push-mode."""
-        if self._listener_task is not None:
             return
 
-        self._stop_event.clear()
-        self._listener_task = asyncio.create_task(self._listener_loop())
-        _LOGGER.info("Started persistent WebSocket listener")
+        _LOGGER.debug("Connecting to Emporia WS %s", self.url)
+        ws: aiohttp.ClientWebSocketResponse | None = None
+        try:
+            async with asyncio.timeout(CONNECT_TIMEOUT):
+                ws = await self._session.ws_connect(
+                    self.url, headers=self._headers, heartbeat=30
+                )
+                self._hello = await self._receive_until(ws, {"hello"})
+                await ws.send_json(
+                    {
+                        "type": "authenticate",
+                        "request_id": str(uuid4()),
+                        "username": self._username,
+                        "password": self._password,
+                    }
+                )
+                _raise_for_error(await self._receive_until(ws, {"auth_ok", "error"}))
+        except BaseException as err:
+            if ws:
+                await ws.close()
+            if isinstance(err, TimeoutError):
+                raise EmporiaError("timed out connecting to the app") from err
+            if (
+                isinstance(err, aiohttp.WSServerHandshakeError)
+                and err.status == HTTPStatus.UNAUTHORIZED
+            ):
+                raise EmporiaTokenError("the app rejected the API token") from err
+            if isinstance(err, (aiohttp.ClientError, OSError, ValueError)):
+                raise EmporiaError(f"cannot connect to the app: {err}") from err
+            raise
+
+        self._ws = ws
+        _LOGGER.debug(
+            "Connected: version=%s capabilities=%s",
+            self._hello.get("version"),
+            self.capabilities,
+        )
+
+    @staticmethod
+    async def _receive_until(
+        ws: aiohttp.ClientWebSocketResponse, types: set[str]
+    ) -> dict[str, Any]:
+        """Receive messages until one of the given types arrives."""
+        while True:
+            msg = await ws.receive()
+            # A closed websocket returns at once, without yielding to the event
+            # loop, so continuing here would block Home Assistant.
+            if msg.type in _CLOSED_TYPES:
+                raise EmporiaError("the app closed the connection")
+            data = _parse(msg)
+            if data and data.get("type") in types:
+                return data
+
+    async def start_listener(self) -> None:
+        """Start the task that receives messages and reconnects."""
+        if self._listener_task is None:
+            self._listener_task = asyncio.create_task(self._listener_loop())
 
     async def stop_listener(self) -> None:
-        """Stop persistent WebSocket listener."""
-        self._stop_event.set()
-        if self._listener_task:
-            self._listener_task.cancel()
-            try:
-                await self._listener_task
-            except asyncio.CancelledError:
-                pass
-            self._listener_task = None
-        _LOGGER.info("Stopped persistent WebSocket listener")
+        """Stop the listener."""
+        if self._listener_task is None:
+            return
+        self._listener_task.cancel()
+        try:
+            await self._listener_task
+        except asyncio.CancelledError:
+            pass
+        self._listener_task = None
 
     async def _listener_loop(self) -> None:
-        """Persistent loop that listens for push snapshots and handles requests."""
-        reconnect_delay = 5
-        max_reconnect_delay = 60
-
-        while not self._stop_event.is_set():
+        delay = RECONNECT_DELAY
+        while True:
             try:
-                async with self._listen_lock:
-                    ws = await self._ensure_ws()
+                await self.async_connect()
+                delay = RECONNECT_DELAY
+                await self._receive_messages()
+                _LOGGER.warning("Connection to the app closed, reconnecting")
+            except EmporiaAuthError as err:
+                _LOGGER.warning("Authentication failed: %s", err)
+                delay = AUTH_RETRY_DELAY
+                if self._auth_failed_callback:
+                    self._auth_failed_callback()
+            except EmporiaError as err:
+                _LOGGER.warning("%s, reconnecting in %ds", err, delay)
+            except Exception:
+                _LOGGER.exception("Unexpected error, reconnecting in %ds", delay)
+            finally:
+                await self._disconnect()
 
-                    # Authenticate
-                    if not self._authenticated:
-                        auth_msg = {
-                            "type": "authenticate",
-                            "request_id": str(uuid4()),
-                            "username": self._username,
-                            "password": self._password,
-                        }
-                        await ws.send_json(auth_msg)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, max(delay, MAX_RECONNECT_DELAY))
 
-                        # Wait for auth response
-                        while True:
-                            msg = await asyncio.wait_for(ws.receive(), timeout=30)
-                            if msg.type != aiohttp.WSMsgType.TEXT:
-                                continue
-                            data = json.loads(msg.data)
-                            if data.get("type") == "auth_ok":
-                                self._authenticated = True
-                                _LOGGER.info("WebSocket listener authenticated")
-                                break
-                            elif data.get("type") == "error":
-                                raise EmporiaAuthError(
-                                    data.get("message", "auth failed")
-                                )
+    async def _receive_messages(self) -> None:
+        """Handle messages until the connection closes."""
+        ws = self._ws
+        assert ws is not None
+        while True:
+            msg = await ws.receive()
+            if msg.type in _CLOSED_TYPES:
+                return
+            data = _parse(msg)
+            if data is None:
+                continue
+            _LOGGER.debug("<- %s", data.get("type"))
 
-                # Successfully connected, reset delay
-                reconnect_delay = 5
-
-                # Main receive loop
-                while not self._stop_event.is_set():
+            if data.get("type") == "snapshot":
+                for snapshot_callback in list(self._snapshot_callbacks):
                     try:
-                        msg = await asyncio.wait_for(ws.receive(), timeout=120)
-                    except asyncio.TimeoutError:
-                        # Send ping to keep alive
-                        await ws.send_json({"type": "ping"})
-                        continue
+                        snapshot_callback(data)
+                    except Exception:
+                        _LOGGER.exception("Error processing snapshot")
+                continue
 
-                    if msg.type == aiohttp.WSMsgType.CLOSED:
-                        _LOGGER.warning("WebSocket closed, reconnecting...")
-                        break
-                    if msg.type == aiohttp.WSMsgType.ERROR:
-                        _LOGGER.warning("WebSocket error: %s", ws.exception())
-                        break
-                    if msg.type != aiohttp.WSMsgType.TEXT:
-                        continue
+            future = self._pending_requests.get(data.get("request_id") or "")
+            if future and not future.done():
+                future.set_result(data)
 
-                    try:
-                        data = json.loads(msg.data)
-                    except json.JSONDecodeError:
-                        continue
+    async def _disconnect(self) -> None:
+        """Close the websocket and fail the requests that wait for a response."""
+        ws, self._ws = self._ws, None
+        for future in self._pending_requests.values():
+            if not future.done():
+                future.set_exception(EmporiaError("connection to the app closed"))
+        if ws and not ws.closed:
+            await ws.close()
 
-                    msg_type = data.get("type")
-
-                    # Handle push snapshots
-                    if msg_type == "snapshot":
-                        _LOGGER.debug(
-                            "Received snapshot: %d devices, %d usage entries",
-                            len(data.get("devices") or []),
-                            len(
-                                (data.get("usage") or {})
-                                .get("deviceListUsages", {})
-                                .get("devices", [])
-                            ),
-                        )
-                        for cb in self._snapshot_callbacks:
-                            try:
-                                cb(data)
-                            except Exception as err:
-                                _LOGGER.error("Snapshot callback error: %s", err)
-
-                    # Handle responses to pending requests
-                    request_id = data.get("request_id")
-                    if request_id and request_id in self._pending_requests:
-                        self._pending_requests[request_id].set_result(data)
-
-            except asyncio.CancelledError:
-                raise
-            except Exception as err:
-                _LOGGER.warning(
-                    "WebSocket listener error: %s, reconnecting in %ds",
-                    err,
-                    reconnect_delay,
-                )
-                self._ws = None
-                self._authenticated = False
-                await asyncio.sleep(reconnect_delay)
-                reconnect_delay = min(reconnect_delay * 2, max_reconnect_delay)
-
-    async def async_send_with_listener(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Send a request via the persistent listener connection."""
-        if not self._listener_task or not self._ws or self._ws.closed:
-            # Fall back to request-response mode
-            return await self._send_request(payload)
+    async def _send_request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send a request, and return the response that the listener receives."""
+        ws = self._ws
+        if ws is None or ws.closed or self._listener_task is None:
+            raise EmporiaError("not connected to the app")
 
         request_id = str(uuid4())
-        message = {**payload, "request_id": request_id}
-
-        future: asyncio.Future = asyncio.get_event_loop().create_future()
+        future: asyncio.Future[dict[str, Any]] = (
+            asyncio.get_running_loop().create_future()
+        )
         self._pending_requests[request_id] = future
-
+        _LOGGER.debug("-> %s", payload)
         try:
-            async with self._lock:
-                await self._ws.send_json(message)
-
-            return await asyncio.wait_for(future, timeout=15)
+            async with asyncio.timeout(REQUEST_TIMEOUT):
+                await ws.send_json({**payload, "request_id": request_id})
+                data = await future
+        except TimeoutError as err:
+            raise EmporiaError("the app did not respond in time") from err
+        except (aiohttp.ClientError, OSError) as err:
+            raise EmporiaError(f"cannot send to the app: {err}") from err
         finally:
             self._pending_requests.pop(request_id, None)
 
-    async def async_authenticate(self) -> None:
-        resp = await self._send_request(
-            {
-                "type": "authenticate",
-                "username": self._username,
-                "password": self._password,
-            }
-        )
-        if resp.get("type") != "auth_ok":
-            raise EmporiaAuthError("authentication failed")
-        self._authenticated = True
-        _LOGGER.debug("authentication succeeded")
+        _raise_for_error(data)
+        return data
 
     async def async_get_devices(self) -> list[dict[str, Any]]:
         resp = await self._send_request({"type": "get_devices"})
-        devices = resp.get("devices", [])
+        devices = resp.get("devices")
+        # The app replies with null if its call to Emporia's cloud failed.
         if not isinstance(devices, list):
-            raise EmporiaError("invalid devices payload")
+            raise EmporiaError("the app returned no devices")
         return devices
 
     async def async_toggle_outlet(self, device_gid: int, on: bool) -> None:
@@ -309,35 +275,27 @@ class EmporiaClient:
         if resp.get("type") != "toggle_evse_ack":
             raise EmporiaError("unexpected toggle_evse response")
 
-    async def async_get_usage(
-        self, device_gids: list[int] | None = None, scale: str = "1MIN"
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "type": "get_usage",
-            "scale": scale,
-            "unit": "KilowattHours",
-        }
-        if device_gids:
-            payload["device_gids"] = device_gids
-        resp = await self._send_request(payload)
-        if resp.get("type") != "usage":
-            raise EmporiaError("unexpected usage response")
-        return resp
-
     async def async_close(self) -> None:
         await self.stop_listener()
-        if self._ws and not self._ws.closed:
-            _LOGGER.debug("closing websocket connection")
-            await self._ws.close()
-            self._ws = None
+        await self._disconnect()
 
-    async def async_ping(self) -> bool:
-        """Send a ping to validate the websocket connection."""
 
-        try:
-            resp = await self._send_request({"type": "ping"})
-        except Exception as err:  # pragma: no cover - debug helper
-            _LOGGER.debug("ping failed: %s", err)
-            return False
-        _LOGGER.debug("ping ok: %s", resp)
-        return True
+def _parse(msg: aiohttp.WSMessage) -> dict[str, Any] | None:
+    """Return the JSON object in a message, or None if there is none."""
+    if msg.type != aiohttp.WSMsgType.TEXT:
+        return None
+    try:
+        data = json.loads(msg.data)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _raise_for_error(data: dict[str, Any]) -> None:
+    """Raise the error that a response reports, if any."""
+    if data.get("type") != "error":
+        return
+    message = data.get("message") or "unknown error"
+    if data.get("code") == "unauthorized":
+        raise EmporiaAuthError(message)
+    raise EmporiaError(message)

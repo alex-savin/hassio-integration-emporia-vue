@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="custom_components/emporia_vue/brand/dark_logo%402x.png">
+  <img alt="Emporia Vue for Home Assistant" src="custom_components/emporia_vue/brand/logo%402x.png" height="96">
+</picture>
+
 # Emporia Vue Home Assistant Integration
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
@@ -19,17 +24,15 @@ The add-on connects to Emporia's servers, authenticates with your credentials, a
    - Click the three dots (⋮) in the top right → **Repositories**
    - Add: `https://github.com/alex-savin/hassio-apps`
 2. Find and install **Emporia Vue WebSocket**
-3. Configure the add-on with your Emporia credentials
-4. Start the add-on
-5. Note the websocket URL (typically `ws://homeassistant.local:8080/ws`)
+3. Start the add-on. It needs no Emporia credentials: this integration sends them when it connects.
 
 For detailed add-on configuration and endpoints, see the [add-on documentation](https://github.com/alex-savin/hassio-apps/tree/main/emporia-ws).
 
 ## Features
 
-- Config flow with add-on host/port, Emporia username/password, and optional WS auth token
-- WebSocket client that authenticates to the add-on and polls devices every 5 minutes
-- **Sensors**: per-device connection status, per-device usage (sum of channels), per-channel usage (energy), with device registry entries
+- Set up from the UI with the add-on's address, your Emporia username and password, and an optional API token
+- The add-on polls Emporia, every 60 seconds by default, and pushes each update to the integration
+- **Sensors**: per-device connection status, and energy and power per device and per channel, with device registry entries
 - **Switches**: outlets and EV chargers (on/off)
 
 ## Installation
@@ -61,17 +64,19 @@ During setup, you'll need to provide:
 
 | Field | Description |
 |-------|-------------|
-| **WS URL** | Full websocket endpoint (default `ws://homeassistant.local:8080/ws`) |
+| **WebSocket URL** | The default, `ws://a06ed963-emporia-vue-ws:8080/ws`, is right if the add-on runs on the same Home Assistant. For another host, give the add-on's port 8080 a host port in its network settings and use `ws://<host>:<port>/ws` |
 | **Username** | Your Emporia account username |
 | **Password** | Your Emporia account password |
-| **WS Auth Token** | Optional shared secret (`WS_AUTH_TOKEN`) configured on the add-on |
+| **API token** | Only if `api_token` is set in the add-on, which needs version 1.2.0 or later |
+
+If Emporia rejects the password, or the add-on rejects the API token, Home Assistant asks for the new ones.
 
 ## Entities
 
 ### Sensors (per device)
 - Device connection status
-- Total device usage (sum of all channels)
-- Per-channel energy usage
+- Energy and power of the device: that of its mains, or the sum of its channels if it has none
+- Energy and power per channel
 
 ### Switches
 - Outlet on/off control
@@ -104,6 +109,12 @@ action:
     target:
       entity_id: switch.emporia_vue_ev_charger
 ```
+
+## How energy is counted
+
+The usage sensors add up the energy that Emporia reports since midnight, so they don't depend on the app's poll interval, and catch up after an outage or a restart. Emporia refreshes that figure every few minutes, so the sensors rise in steps. The usage of a device with mains is that of its mains, not the sum of its circuits.
+
+This needs version 1.2.0 or later of the app. With older ones, energy is estimated from the usage of the last minute.
 
 ## Notes / TODO
 

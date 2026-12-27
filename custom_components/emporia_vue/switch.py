@@ -5,6 +5,7 @@ from typing import Any, Iterable, TYPE_CHECKING
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -125,8 +126,7 @@ class EmporiaOutletSwitch(SwitchEntity):
         try:
             await self._client.async_toggle_outlet(self._device_gid, on)
         except EmporiaError as err:
-            self._attr_available = False
-            raise err
+            raise HomeAssistantError(f"Cannot switch {self._name}: {err}") from err
 
 
 class EmporiaEvseSwitch(SwitchEntity):
@@ -210,5 +210,4 @@ class EmporiaEvseSwitch(SwitchEntity):
         try:
             await self._client.async_toggle_evse(self._device_gid, on)
         except EmporiaError as err:
-            self._attr_available = False
-            raise err
+            raise HomeAssistantError(f"Cannot switch {self._name}: {err}") from err

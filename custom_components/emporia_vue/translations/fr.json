@@ -7,32 +7,36 @@
         "data": {
           "ws_url": "URL WebSocket",
           "username": "Nom d'utilisateur",
-          "password": "Mot de passe"
+          "password": "Mot de passe",
+          "api_token": "Jeton API"
         },
         "data_description": {
-          "ws_url": "L'URL WebSocket de l'add-on Emporia Vue",
+          "ws_url": "L'URL WebSocket de l'add-on Emporia Vue. La valeur par défaut convient s'il s'exécute sur ce Home Assistant.",
           "username": "Votre e-mail de compte Emporia",
-          "password": "Votre mot de passe de compte Emporia"
+          "password": "Votre mot de passe de compte Emporia",
+          "api_token": "Seulement si l'option api_token est définie dans l'application."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Se reconnecter à Emporia",
+        "description": "La connexion de {username} a été refusée. Saisissez le mot de passe actuel et, si l'option api_token est définie dans l'application, sa valeur.",
+        "data": {
+          "password": "Mot de passe",
+          "api_token": "Jeton API"
+        },
+        "data_description": {
+          "api_token": "Seulement si l'option api_token est définie dans l'application."
         }
       }
     },
     "error": {
       "invalid_auth": "Authentification invalide. Veuillez vérifier votre nom d'utilisateur et mot de passe.",
-      "cannot_connect": "Échec de la connexion au serveur WebSocket."
+      "cannot_connect": "Échec de la connexion au serveur WebSocket.",
+      "invalid_api_token": "L'application n'a pas accepté le jeton API."
     },
     "abort": {
-      "already_configured": "Cette instance Emporia Vue est déjà configurée."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Options Emporia Vue",
-        "description": "Configurez les échelles de données d'utilisation.",
-        "data": {
-          "scales": "Échelles d'utilisation"
-        }
-      }
+      "already_configured": "Cette instance Emporia Vue est déjà configurée.",
+      "reauth_successful": "La connexion a été mise à jour."
     }
   },
   "entity": {
