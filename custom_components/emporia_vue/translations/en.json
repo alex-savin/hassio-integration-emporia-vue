@@ -7,40 +7,36 @@
         "data": {
           "ws_url": "WebSocket URL",
           "username": "Username",
-          "password": "Password"
+          "password": "Password",
+          "api_token": "API token"
         },
         "data_description": {
-          "ws_url": "The WebSocket URL of the Emporia Vue add-on",
+          "ws_url": "The WebSocket URL of the Emporia Vue add-on. The default is right if it runs on this Home Assistant.",
           "username": "Your Emporia account email",
-          "password": "Your Emporia account password"
+          "password": "Your Emporia account password",
+          "api_token": "Only if the option api_token is set in the app."
         }
       },
       "reauth_confirm": {
         "title": "Sign in to Emporia again",
-        "description": "Emporia rejected the password of {username}. Enter the current one.",
+        "description": "The sign-in of {username} was rejected. Enter the current password and, if the option api_token is set in the app, its value.",
         "data": {
-          "password": "Password"
+          "password": "Password",
+          "api_token": "API token"
+        },
+        "data_description": {
+          "api_token": "Only if the option api_token is set in the app."
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid authentication. Please check your username and password.",
-      "cannot_connect": "Failed to connect to the WebSocket server."
+      "cannot_connect": "Failed to connect to the WebSocket server.",
+      "invalid_api_token": "The app did not accept the API token."
     },
     "abort": {
       "already_configured": "This Emporia Vue instance is already configured.",
-      "reauth_successful": "The password was updated."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Emporia Vue Options",
-        "description": "Configure usage data scales.",
-        "data": {
-          "scales": "Usage Scales"
-        }
-      }
+      "reauth_successful": "The sign-in was updated."
     }
   },
   "entity": {

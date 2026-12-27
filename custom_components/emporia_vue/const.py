@@ -3,9 +3,9 @@ from __future__ import annotations
 from homeassistant.const import Platform
 
 DOMAIN = "emporia_vue"
-DEFAULT_WS_URL = "ws://homeassistant.local:8080/ws"
-DEFAULT_SCALES: list[str] = ["1MIN"]
-USAGE_SCALES: list[str] = ["1MIN", "1D", "1M"]
+# The hostname that Home Assistant gives the app from the hassio-apps repository
+DEFAULT_WS_URL = "ws://a06ed963-emporia-vue-ws:8080/ws"
+CONF_API_TOKEN = "api_token"
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH]
 

@@ -7,40 +7,36 @@
         "data": {
           "ws_url": "WebSocket-URL",
           "username": "Benutzername",
-          "password": "Passwort"
+          "password": "Passwort",
+          "api_token": "API-Token"
         },
         "data_description": {
-          "ws_url": "Die WebSocket-URL des Emporia Vue Add-ons",
+          "ws_url": "Die WebSocket-URL des Emporia Vue Add-ons. Die Vorgabe stimmt, wenn es auf diesem Home Assistant läuft.",
           "username": "Deine Emporia Konto E-Mail",
-          "password": "Dein Emporia Konto Passwort"
+          "password": "Dein Emporia Konto Passwort",
+          "api_token": "Nur wenn in der App die Option api_token gesetzt ist."
         }
       },
       "reauth_confirm": {
         "title": "Erneut bei Emporia anmelden",
-        "description": "Emporia hat das Passwort von {username} abgelehnt. Geben Sie das aktuelle ein.",
+        "description": "Die Anmeldung von {username} wurde abgelehnt. Gib das aktuelle Passwort ein und, falls in der App die Option api_token gesetzt ist, deren Wert.",
         "data": {
-          "password": "Passwort"
+          "password": "Passwort",
+          "api_token": "API-Token"
+        },
+        "data_description": {
+          "api_token": "Nur wenn in der App die Option api_token gesetzt ist."
         }
       }
     },
     "error": {
       "invalid_auth": "Ungültige Authentifizierung. Bitte überprüfe Benutzername und Passwort.",
-      "cannot_connect": "Verbindung zum WebSocket-Server fehlgeschlagen."
+      "cannot_connect": "Verbindung zum WebSocket-Server fehlgeschlagen.",
+      "invalid_api_token": "Die App hat das API-Token nicht akzeptiert."
     },
     "abort": {
       "already_configured": "Diese Emporia Vue Instanz ist bereits konfiguriert.",
-      "reauth_successful": "Das Passwort wurde aktualisiert."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Emporia Vue Optionen",
-        "description": "Konfiguriere die Verbrauchsdaten-Skalen.",
-        "data": {
-          "scales": "Verbrauchsskalen"
-        }
-      }
+      "reauth_successful": "Die Anmeldung wurde aktualisiert."
     }
   },
   "entity": {

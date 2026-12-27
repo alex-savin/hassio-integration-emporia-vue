@@ -62,9 +62,11 @@ class FakeApp:
     def __init__(self) -> None:
         self.capabilities = ["push", "usage_day"]
         self.password = "correct"
+        self.api_token: str | None = None
         self.auth_error: str | None = None  # the code of the error to reply with
         self.close_during_auth = False
         self.ignore_toggles = False
+        self.toggle_error: str | None = None  # the message of the error to reply with
         self.toggles: list[bool] = []
         self.logins = 0
         self.last_snapshot: dict[str, Any] | None = None
@@ -99,6 +101,9 @@ class FakeApp:
                 await ws.send_json(message)
 
     async def _handle(self, request: web.Request) -> web.WebSocketResponse:
+        authorization = request.headers.get("Authorization")
+        if self.api_token and authorization != f"Bearer {self.api_token}":
+            raise web.HTTPUnauthorized
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self.connections.append(ws)
@@ -128,6 +133,9 @@ class FakeApp:
                 await ws.send_json({**reply, "type": "devices", "devices": DEVICES})
             elif data["type"] == "toggle_outlet":
                 self.toggles.append(data["on"])
-                if not self.ignore_toggles:
+                if self.toggle_error:
+                    error = {"code": "unavailable", "message": self.toggle_error}
+                    await ws.send_json({**reply, "type": "error", **error})
+                elif not self.ignore_toggles:
                     await ws.send_json({**reply, "type": "toggle_outlet_ack"})
         return ws

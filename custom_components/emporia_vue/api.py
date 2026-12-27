@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from http import HTTPStatus
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -34,6 +35,10 @@ class EmporiaAuthError(EmporiaError):
     """Authentication failed."""
 
 
+class EmporiaTokenError(EmporiaAuthError):
+    """The app did not accept the API token."""
+
+
 class EmporiaClient:
     """WebSocket client for the app, with push support.
 
@@ -48,11 +53,14 @@ class EmporiaClient:
         ws_url: str,
         username: str,
         password: str,
+        api_token: str | None = None,
     ) -> None:
         self._session = session
         self._ws_url = ws_url
         self._username = username
         self._password = password
+        # The app only wants a token if its option api_token is set.
+        self._headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._hello: dict[str, Any] = {}
         self._listener_task: asyncio.Task[None] | None = None
@@ -88,8 +96,9 @@ class EmporiaClient:
     async def async_connect(self) -> None:
         """Connect to the app and authenticate.
 
-        Raises EmporiaAuthError if the credentials are rejected, and EmporiaError
-        if the app can't be reached or can't log in.
+        Raises EmporiaTokenError if the app rejects the API token, EmporiaAuthError
+        if Emporia rejects the credentials, and EmporiaError if the app can't be
+        reached or can't log in.
         """
         if self._ws and not self._ws.closed:
             return
@@ -98,7 +107,9 @@ class EmporiaClient:
         ws: aiohttp.ClientWebSocketResponse | None = None
         try:
             async with asyncio.timeout(CONNECT_TIMEOUT):
-                ws = await self._session.ws_connect(self.url, heartbeat=30)
+                ws = await self._session.ws_connect(
+                    self.url, headers=self._headers, heartbeat=30
+                )
                 self._hello = await self._receive_until(ws, {"hello"})
                 await ws.send_json(
                     {
@@ -114,6 +125,11 @@ class EmporiaClient:
                 await ws.close()
             if isinstance(err, TimeoutError):
                 raise EmporiaError("timed out connecting to the app") from err
+            if (
+                isinstance(err, aiohttp.WSServerHandshakeError)
+                and err.status == HTTPStatus.UNAUTHORIZED
+            ):
+                raise EmporiaTokenError("the app rejected the API token") from err
             if isinstance(err, (aiohttp.ClientError, OSError, ValueError)):
                 raise EmporiaError(f"cannot connect to the app: {err}") from err
             raise
@@ -165,7 +181,7 @@ class EmporiaClient:
                 await self._receive_messages()
                 _LOGGER.warning("Connection to the app closed, reconnecting")
             except EmporiaAuthError as err:
-                _LOGGER.warning("Emporia rejected the credentials: %s", err)
+                _LOGGER.warning("Authentication failed: %s", err)
                 delay = AUTH_RETRY_DELAY
                 if self._auth_failed_callback:
                     self._auth_failed_callback()

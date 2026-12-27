@@ -7,40 +7,36 @@
         "data": {
           "ws_url": "URL de WebSocket",
           "username": "Usuario",
-          "password": "Contraseña"
+          "password": "Contraseña",
+          "api_token": "Token de API"
         },
         "data_description": {
-          "ws_url": "La URL de WebSocket del complemento Emporia Vue",
+          "ws_url": "La URL de WebSocket del complemento Emporia Vue. El valor predeterminado es correcto si se ejecuta en este Home Assistant.",
           "username": "Tu correo electrónico de la cuenta Emporia",
-          "password": "Tu contraseña de la cuenta Emporia"
+          "password": "Tu contraseña de la cuenta Emporia",
+          "api_token": "Solo si la opción api_token está definida en la aplicación."
         }
       },
       "reauth_confirm": {
         "title": "Volver a iniciar sesión en Emporia",
-        "description": "Emporia rechazó la contraseña de {username}. Introduzca la actual.",
+        "description": "Se rechazó el inicio de sesión de {username}. Introduce la contraseña actual y, si la opción api_token está definida en la aplicación, su valor.",
         "data": {
-          "password": "Contraseña"
+          "password": "Contraseña",
+          "api_token": "Token de API"
+        },
+        "data_description": {
+          "api_token": "Solo si la opción api_token está definida en la aplicación."
         }
       }
     },
     "error": {
       "invalid_auth": "Autenticación inválida. Por favor verifica tu usuario y contraseña.",
-      "cannot_connect": "No se pudo conectar al servidor WebSocket."
+      "cannot_connect": "No se pudo conectar al servidor WebSocket.",
+      "invalid_api_token": "La aplicación no aceptó el token de API."
     },
     "abort": {
       "already_configured": "Esta instancia de Emporia Vue ya está configurada.",
-      "reauth_successful": "La contraseña se ha actualizado."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Opciones de Emporia Vue",
-        "description": "Configura las escalas de datos de uso.",
-        "data": {
-          "scales": "Escalas de Uso"
-        }
-      }
+      "reauth_successful": "El inicio de sesión se ha actualizado."
     }
   },
   "entity": {

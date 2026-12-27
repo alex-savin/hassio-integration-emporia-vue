@@ -16,7 +16,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .api import EmporiaClient, EmporiaAuthError, EmporiaError
-from .const import DEFAULT_WS_URL, DOMAIN, PLATFORMS, SIGNAL_SNAPSHOT_UPDATE
+from .const import (
+    CONF_API_TOKEN,
+    DEFAULT_WS_URL,
+    DOMAIN,
+    PLATFORMS,
+    SIGNAL_SNAPSHOT_UPDATE,
+)
 from .energy import DaySample, count_day_usage, device_usage, usage_by_device
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ws_url=ws_url,
         username=username,
         password=password,
+        api_token=data.get(CONF_API_TOKEN),
     )
 
     state = EmporiaState(hass, entry.entry_id, [], [], [])

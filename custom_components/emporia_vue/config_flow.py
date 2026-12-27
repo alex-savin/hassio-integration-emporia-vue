@@ -8,12 +8,27 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResult
-from homeassistant.helpers import aiohttp_client, config_validation as cv
+from homeassistant.helpers import aiohttp_client
 
-from .api import EmporiaAuthError, EmporiaClient, EmporiaError
-from .const import DEFAULT_SCALES, DEFAULT_WS_URL, DOMAIN, USAGE_SCALES
+from .api import EmporiaAuthError, EmporiaClient, EmporiaError, EmporiaTokenError
+from .const import CONF_API_TOKEN, DEFAULT_WS_URL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+USER_SCHEMA = vol.Schema(
+    {
+        vol.Required("ws_url", default=DEFAULT_WS_URL): str,
+        vol.Required(CONF_USERNAME): str,
+        vol.Required(CONF_PASSWORD): str,
+        vol.Optional(CONF_API_TOKEN): str,
+    }
+)
+REAUTH_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_PASSWORD): str,
+        vol.Optional(CONF_API_TOKEN): str,
+    }
+)
 
 
 class EmporiaVueConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -28,125 +43,71 @@ class EmporiaVueConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             ws_url = user_input["ws_url"]
-            username = user_input[CONF_USERNAME]
-            password = user_input[CONF_PASSWORD]
             await self.async_set_unique_id(f"{DOMAIN}_{ws_url}")
             self._abort_if_unique_id_configured()
 
-            if error := await self._async_test(ws_url, username, password):
+            if error := await self._async_test(user_input):
                 errors["base"] = error
             else:
                 return self.async_create_entry(
-                    title=f"Emporia Vue ({ws_url})",
-                    data={
-                        "ws_url": ws_url,
-                        CONF_USERNAME: username,
-                        CONF_PASSWORD: password,
-                    },
+                    title=f"Emporia Vue ({ws_url})", data=user_input
                 )
 
-        data_schema = vol.Schema(
-            {
-                vol.Required("ws_url", default=DEFAULT_WS_URL): str,
-                vol.Required(CONF_USERNAME): str,
-                vol.Required(CONF_PASSWORD): str,
-            }
-        )
-
         return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
+            errors=errors,
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
-        """Handle credentials that Emporia rejects."""
+        """Handle credentials that Emporia rejects, or a token that the app rejects."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Ask for the new password."""
+        """Ask for the new password and API token."""
         errors: dict[str, str] = {}
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
         assert entry is not None
 
         if user_input is not None:
-            password = user_input[CONF_PASSWORD]
-            if error := await self._async_test(
-                entry.data["ws_url"], entry.data[CONF_USERNAME], password
-            ):
+            # A token that was cleared in the form is missing from the input.
+            data = {k: v for k, v in entry.data.items() if k != CONF_API_TOKEN}
+            data.update(user_input)
+            if error := await self._async_test(data):
                 errors["base"] = error
             else:
-                self.hass.config_entries.async_update_entry(
-                    entry, data={**entry.data, CONF_PASSWORD: password}
-                )
+                self.hass.config_entries.async_update_entry(entry, data=data)
                 await self.hass.config_entries.async_reload(entry.entry_id)
                 return self.async_abort(reason="reauth_successful")
 
+        suggested = user_input or {CONF_API_TOKEN: entry.data.get(CONF_API_TOKEN)}
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            data_schema=self.add_suggested_values_to_schema(REAUTH_SCHEMA, suggested),
             description_placeholders={"username": entry.data[CONF_USERNAME]},
             errors=errors,
         )
 
-    async def _async_test(
-        self, ws_url: str, username: str, password: str
-    ) -> str | None:
+    async def _async_test(self, data: Mapping[str, Any]) -> str | None:
         """Return the error of a connection with these settings, or None."""
         client = EmporiaClient(
             session=aiohttp_client.async_get_clientsession(self.hass),
-            ws_url=ws_url,
-            username=username,
-            password=password,
+            ws_url=data["ws_url"],
+            username=data[CONF_USERNAME],
+            password=data[CONF_PASSWORD],
+            api_token=data.get(CONF_API_TOKEN),
         )
         try:
             await client.async_connect()
+        except EmporiaTokenError:
+            return "invalid_api_token"
         except EmporiaAuthError:
             return "invalid_auth"
         except EmporiaError as err:
-            _LOGGER.debug("Cannot connect to %s: %s", ws_url, err)
+            _LOGGER.debug("Cannot connect to %s: %s", data["ws_url"], err)
             return "cannot_connect"
         finally:
             await client.async_close()
         return None
-
-
-class EmporiaVueOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle Emporia Vue options."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            return self.async_create_entry(title="Emporia Vue options", data=user_input)
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    "scales",
-                    default=self.config_entry.options.get("scales", DEFAULT_SCALES),
-                ): vol.All(cv.ensure_list, [vol.In(USAGE_SCALES)]),
-            }
-        )
-
-        return self.async_show_form(
-            step_id="init", data_schema=data_schema, errors=errors
-        )
-
-
-@config_entries.HANDLERS.register(DOMAIN)
-class EmporiaVueFlowHandler(EmporiaVueConfigFlow):
-    """Shim to allow options flow registration in HA <2024.8 if needed."""
-
-    pass
-
-
-async def async_get_options_flow(
-    config_entry: config_entries.ConfigEntry,
-) -> EmporiaVueOptionsFlowHandler:  # type: ignore
-    return EmporiaVueOptionsFlowHandler(config_entry)

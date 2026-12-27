@@ -9,9 +9,9 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.emporia_vue.api import EmporiaError
 
 from .fake_app import FakeApp, snapshot
 
@@ -73,8 +73,21 @@ async def test_switch_fails_if_connection_drops(
     )
     await wait_for(lambda: bool(app.toggles))
     await app.drop_connections()
-    with pytest.raises(EmporiaError):
+    with pytest.raises(HomeAssistantError, match="Lamp"):
         await call
+
+
+async def test_switch_fails_if_emporia_refuses(
+    hass: HomeAssistant, app: FakeApp, entry: MockConfigEntry
+) -> None:
+    await setup(hass, entry)
+    app.toggle_error = "no confirmation from Emporia"
+    (entity_id,) = hass.states.async_entity_ids("switch")
+    with pytest.raises(HomeAssistantError, match="no confirmation"):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
+    assert hass.states.get(entity_id).state == "off"
 
 
 async def test_energy_from_day_usage(
