@@ -14,6 +14,13 @@
           "username": "Your Emporia account email",
           "password": "Your Emporia account password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Emporia again",
+        "description": "Emporia rejected the password of {username}. Enter the current one.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -21,7 +28,8 @@
       "cannot_connect": "Failed to connect to the WebSocket server."
     },
     "abort": {
-      "already_configured": "This Emporia Vue instance is already configured."
+      "already_configured": "This Emporia Vue instance is already configured.",
+      "reauth_successful": "The password was updated."
     }
   },
   "options": {

@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="custom_components/emporia_vue/brand/dark_logo%402x.png">
+  <img alt="Emporia Vue for Home Assistant" src="custom_components/emporia_vue/brand/logo%402x.png" height="96">
+</picture>
+
 # Emporia Vue Home Assistant Integration
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
@@ -104,6 +109,12 @@ action:
     target:
       entity_id: switch.emporia_vue_ev_charger
 ```
+
+## How energy is counted
+
+The usage sensors add up the energy that Emporia reports since midnight, so they don't depend on the app's poll interval, and catch up after an outage or a restart. The usage of a device with mains is that of its mains, not the sum of its circuits.
+
+This needs an app newer than 1.1.0. With older ones, energy is estimated from the usage of the last minute.
 
 ## Notes / TODO
 

@@ -14,6 +14,13 @@
           "username": "Tu correo electrónico de la cuenta Emporia",
           "password": "Tu contraseña de la cuenta Emporia"
         }
+      },
+      "reauth_confirm": {
+        "title": "Volver a iniciar sesión en Emporia",
+        "description": "Emporia rechazó la contraseña de {username}. Introduzca la actual.",
+        "data": {
+          "password": "Contraseña"
+        }
       }
     },
     "error": {
@@ -21,7 +28,8 @@
       "cannot_connect": "No se pudo conectar al servidor WebSocket."
     },
     "abort": {
-      "already_configured": "Esta instancia de Emporia Vue ya está configurada."
+      "already_configured": "Esta instancia de Emporia Vue ya está configurada.",
+      "reauth_successful": "La contraseña se ha actualizado."
     }
   },
   "options": {

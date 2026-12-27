@@ -14,6 +14,13 @@
           "username": "Votre e-mail de compte Emporia",
           "password": "Votre mot de passe de compte Emporia"
         }
+      },
+      "reauth_confirm": {
+        "title": "Se reconnecter à Emporia",
+        "description": "Emporia a refusé le mot de passe de {username}. Saisissez le mot de passe actuel.",
+        "data": {
+          "password": "Mot de passe"
+        }
       }
     },
     "error": {
@@ -21,7 +28,8 @@
       "cannot_connect": "Échec de la connexion au serveur WebSocket."
     },
     "abort": {
-      "already_configured": "Cette instance Emporia Vue est déjà configurée."
+      "already_configured": "Cette instance Emporia Vue est déjà configurée.",
+      "reauth_successful": "Le mot de passe a été mis à jour."
     }
   },
   "options": {

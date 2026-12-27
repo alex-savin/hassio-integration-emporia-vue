@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -32,20 +33,8 @@ class EmporiaVueConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{DOMAIN}_{ws_url}")
             self._abort_if_unique_id_configured()
 
-            session = aiohttp_client.async_get_clientsession(self.hass)
-            client = EmporiaClient(
-                session=session,
-                ws_url=ws_url,
-                username=username,
-                password=password,
-            )
-            try:
-                await client.async_authenticate()
-                await client.async_get_devices()
-            except EmporiaAuthError:
-                errors["base"] = "invalid_auth"
-            except EmporiaError:
-                errors["base"] = "cannot_connect"
+            if error := await self._async_test(ws_url, username, password):
+                errors["base"] = error
             else:
                 return self.async_create_entry(
                     title=f"Emporia Vue ({ws_url})",
@@ -55,8 +44,6 @@ class EmporiaVueConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_PASSWORD: password,
                     },
                 )
-            finally:
-                await client.async_close()
 
         data_schema = vol.Schema(
             {
@@ -69,6 +56,59 @@ class EmporiaVueConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user", data_schema=data_schema, errors=errors
         )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+        """Handle credentials that Emporia rejects."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Ask for the new password."""
+        errors: dict[str, str] = {}
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        assert entry is not None
+
+        if user_input is not None:
+            password = user_input[CONF_PASSWORD]
+            if error := await self._async_test(
+                entry.data["ws_url"], entry.data[CONF_USERNAME], password
+            ):
+                errors["base"] = error
+            else:
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_PASSWORD: password}
+                )
+                await self.hass.config_entries.async_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            description_placeholders={"username": entry.data[CONF_USERNAME]},
+            errors=errors,
+        )
+
+    async def _async_test(
+        self, ws_url: str, username: str, password: str
+    ) -> str | None:
+        """Return the error of a connection with these settings, or None."""
+        client = EmporiaClient(
+            session=aiohttp_client.async_get_clientsession(self.hass),
+            ws_url=ws_url,
+            username=username,
+            password=password,
+        )
+        try:
+            await client.async_connect()
+        except EmporiaAuthError:
+            return "invalid_auth"
+        except EmporiaError as err:
+            _LOGGER.debug("Cannot connect to %s: %s", ws_url, err)
+            return "cannot_connect"
+        finally:
+            await client.async_close()
+        return None
 
 
 class EmporiaVueOptionsFlowHandler(config_entries.OptionsFlow):
