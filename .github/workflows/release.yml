@@ -71,7 +71,7 @@ jobs:
             
             ### Manual
             1. Download `emporia_vue.zip` below
-            2. Extract to `custom_components/emporia_vue/`
+            2. Extract it in the `custom_components` folder of your Home Assistant configuration directory
             3. Restart Home Assistant
           files: emporia_vue.zip
           draft: false
